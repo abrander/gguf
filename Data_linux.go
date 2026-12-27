@@ -17,6 +17,11 @@ const (
 	AdviceSequential = Advice(syscall.MADV_SEQUENTIAL)
 	AdviceWillNeed   = Advice(syscall.MADV_WILLNEED)
 	AdviceDontNeed   = Advice(syscall.MADV_DONTNEED)
+
+	// AdvicePopulateRead maps the pages now, reading them from the file
+	// if they aren't in memory yet. It needs Linux 5.14 or later. The
+	// syscall package doesn't name it.
+	AdvicePopulateRead = Advice(22)
 )
 
 var pageSize = uintptr(os.Getpagesize())

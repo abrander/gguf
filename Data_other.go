@@ -11,6 +11,7 @@ const (
 	AdviceSequential
 	AdviceWillNeed
 	AdviceDontNeed
+	AdvicePopulateRead
 )
 
 func (Data) madvise(Advice) error {
