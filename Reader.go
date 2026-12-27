@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"sync"
 )
 
@@ -52,7 +51,7 @@ type Reader struct {
 	closed bool
 
 	// header is what the header is read from, while it's read.
-	header io.Reader
+	header *bufio.Reader
 
 	// Helper to read int32 or int64 depending on GGUF version.
 	readUint func(io.Reader, binary.ByteOrder) (uint64, error)
@@ -60,45 +59,59 @@ type Reader struct {
 
 // readString reads a GGUF string from r.
 func (r *Reader) readString() (string, error) {
-	trim := func(r rune) bool {
-		return r == 0
-	}
-
-	if r.Version == 1 {
-		trim = func(r rune) bool {
-			var asciiSpace = [33]bool{
-				0:    true, // null character
-				'\t': true, // horizontal tab
-				'\n': true, // new line
-				'\v': true, // vertical tab
-				'\f': true, // form feed
-				'\r': true, // carriage return
-				' ':  true, // space
-			}
-
-			if int(r) < len(asciiSpace) && asciiSpace[r] {
-				return true
-			}
-
-			return false
-		}
-	}
-
 	length, err := r.readUint(r.header, r.ByteOrder)
 	if err != nil {
 		return "", err
 	}
 
-	data := make([]byte, length)
+	// A string that fits the buffer is converted where it is, which saves
+	// a copy.
+	if length > uint64(r.header.Size()) {
+		data := make([]byte, length)
 
-	_, err = io.ReadFull(r.header, data)
+		if _, err := io.ReadFull(r.header, data); err != nil {
+			return "", err
+		}
+
+		return r.trim(data), nil
+	}
+
+	data, err := r.header.Peek(int(length))
 	if err != nil {
+		// As io.ReadFull reports it.
+		if len(data) > 0 && err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+
 		return "", err
 	}
 
-	datastr := strings.TrimFunc(string(data), trim)
+	s := r.trim(data)
+	_, err = r.header.Discard(len(data))
 
-	return string(datastr), nil
+	return s, err
+}
+
+// trim returns the string of data, without the NULs at its ends, and of a
+// version 1 file, whose strings were less defined, without the ASCII white
+// space either.
+func (r *Reader) trim(data []byte) string {
+	if r.Version == 1 {
+		return string(bytes.TrimFunc(data, isV1Space))
+	}
+
+	return string(bytes.Trim(data, "\x00"))
+}
+
+// isV1Space tells whether c is trimmed from the strings of a version 1
+// file: NUL or ASCII white space.
+func isV1Space(c rune) bool {
+	switch c {
+	case 0, '\t', '\n', '\v', '\f', '\r', ' ':
+		return true
+	}
+
+	return false
 }
 
 // readMetaDataValueScalar reads a GGUF scalar value from r. String is a special
